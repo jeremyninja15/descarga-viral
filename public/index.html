@@ -14,6 +14,7 @@ button{border:0;border-radius:12px;padding:13px 17px;font:700 15px system-ui;cur
 .status{margin-top:16px;color:var(--muted);font-size:14px;min-height:22px}.progress-wrap{display:none;margin-top:12px}.progress-info{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:12px;margin-bottom:7px}.progress-track{height:9px;background:#0e121a;border:1px solid var(--line);border-radius:20px;overflow:hidden}.progress-fill{height:100%;width:0;background:linear-gradient(90deg,#8b70f0,#c4b5fd);border-radius:20px;transition:width .15s ease}.progress-fill.indeterminate{width:35%;animation:progressMove 1.1s ease-in-out infinite alternate}@keyframes progressMove{from{transform:translateX(0)}to{transform:translateX(185%)}}.result{display:none;margin-top:18px;border-top:1px solid var(--line);padding-top:18px}.preview{display:flex;gap:14px;align-items:center}.preview img{width:112px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:#090c12}.preview h2{font-size:16px;margin:0 0 6px;line-height:1.3}.meta{font-size:12px;color:var(--muted)}.actions{display:flex;gap:10px;margin-top:17px}.actions button{flex:1}.secondary{background:#292f3d;color:var(--text);border:1px solid var(--line)}
 .notice{font-size:12px;line-height:1.55;color:var(--muted);margin:22px 4px 0}footer{text-align:center;color:#778195;font-size:12px;margin-top:26px}
 @media(max-width:520px){main{padding-top:34px}.panel{padding:16px}.inputrow{flex-direction:column}.inputrow button{width:100%}.preview img{width:94px}.actions{flex-direction:column}}
+.like-row{display:flex;gap:10px;align-items:flex-start;padding:10px;background:#0e121a;border:1px solid var(--line);border-radius:10px;font-size:13px}.like-row input{margin-top:3px;accent-color:var(--accent)}.like-row span{min-width:0;overflow-wrap:anywhere}.like-row small{display:block;color:var(--muted);margin-top:3px}.like-row.done{opacity:.55}
 </style></head>
 <body><main>
 <div class="brand">DESCARGA <span>VIRAL</span></div>
@@ -30,6 +31,22 @@ button{border:0;border-radius:12px;padding:13px 17px;font:700 15px system-ui;cur
 <div class="result" id="result">
 <div class="preview"><img id="thumb" alt=""><div><h2 id="title"></h2><div class="meta" id="meta"></div></div></div>
 <div class="actions"><button type="button" class="primary" id="video">Descargar video</button><button type="button" class="secondary" id="audio">Descargar audio</button></div>
+</div>
+</section>
+<section class="panel" style="margin-top:18px">
+<h2 style="font-size:19px;margin:0 0 8px">Mis Me gusta de YouTube</h2>
+<p class="hint" style="margin:0 0 14px">Importa el CSV de la lista «Vídeos que te gustan» de Google Takeout. Primero podrás revisar y seleccionar los videos; nada se descarga automáticamente.</p>
+<label class="label" for="likesFile">Archivo CSV de Google Takeout</label>
+<input id="likesFile" type="file" accept=".csv,text/csv" style="width:100%;background:#0e121a;border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--text)">
+<div class="status" id="likesStatus" role="status" aria-live="polite"></div>
+<div id="likesList" style="display:grid;gap:8px;max-height:320px;overflow:auto"></div>
+<div class="actions" style="margin-top:14px">
+<button type="button" class="primary" id="startLikes" disabled>Descargar seleccionados</button>
+<button type="button" class="secondary" id="cancelLikes" disabled>Cancelar</button>
+</div>
+<div class="progress-wrap" id="likesProgressWrap">
+<div class="progress-info"><span id="likesProgressLabel">En espera</span><strong id="likesProgressPercent">0%</strong></div>
+<div class="progress-track"><div class="progress-fill" id="likesProgressFill"></div></div>
 </div>
 </section>
 <div class="platforms"><span class="chip">Instagram</span><span class="chip">Reels</span><span class="chip">Historias públicas</span><span class="chip">YouTube</span><span class="chip">TikTok</span><span class="chip">Facebook</span><span class="chip">X</span><span class="chip">Reddit</span></div>
@@ -164,4 +181,102 @@ document.addEventListener("click",event=>{
 },true);
 $("check").addEventListener("click",requestInfo);
 $("url").addEventListener("keydown",e=>{if(e.key==="Enter")requestInfo()});
+
+let likedItems=[],batchActive=false,batchXhr=null,batchJobId=null,batchCancelRequested=false;
+function parseCSV(text){
+ const rows=[];let row=[],field="",quoted=false;
+ for(let i=0;i<text.length;i++){
+  const ch=text[i];
+  if(quoted){if(ch==='"'&&text[i+1]==='"'){field+='"';i++}else if(ch==='"')quoted=false;else field+=ch}
+  else if(ch==='"')quoted=true;
+  else if(ch===","){row.push(field);field=""}
+  else if(ch==="\\n"){row.push(field);rows.push(row);row=[];field=""}
+  else if(ch!=="\\r")field+=ch;
+ }
+ row.push(field);if(row.some(v=>v.trim()))rows.push(row);
+ return rows;
+}
+function renderLikedItems(){
+ const list=$("likesList");list.innerHTML="";
+ likedItems.forEach((item,i)=>{
+  const label=document.createElement("label");label.className="like-row"+(item.done?" done":"");
+  const check=document.createElement("input");check.type="checkbox";check.checked=item.selected;check.disabled=batchActive||item.done;
+  check.addEventListener("change",()=>item.selected=check.checked);
+  const span=document.createElement("span");span.textContent=item.title||item.id;
+  const small=document.createElement("small");small.textContent=item.channel||item.id;
+  span.appendChild(small);label.append(check,span);list.appendChild(label);
+ });
+ const selected=likedItems.filter(x=>x.selected&&!x.done).length;
+ $("startLikes").disabled=batchActive||selected===0;
+}
+$("likesFile").addEventListener("change",async e=>{
+ const file=e.target.files&&e.target.files[0];if(!file)return;
+ try{
+  const rows=parseCSV(await file.text());if(rows.length<2)throw new Error("El CSV no contiene videos.");
+  const headers=rows[0].map(x=>x.trim().toLowerCase());
+  const idCol=headers.findIndex(x=>x==="video id"||x==="video_id"||x==="id");
+  const titleCol=headers.findIndex(x=>x==="video title"||x==="title"||x==="video_title");
+  const channelCol=headers.findIndex(x=>x==="channel title"||x==="channel"||x==="channel_title");
+  if(idCol<0)throw new Error("No encuentro la columna «Video ID». Selecciona el CSV de la lista «Vídeos que te gustan» de Takeout.");
+  const seen=new Set();likedItems=[];
+  for(const row of rows.slice(1)){
+   const id=(row[idCol]||"").trim();
+   if(!/^[A-Za-z0-9_-]{11}$/.test(id)||seen.has(id))continue;
+   seen.add(id);likedItems.push({id,url:"https://www.youtube.com/watch?v="+id,title:row[titleCol]||"Video "+id,channel:channelCol>=0?row[channelCol]:"",selected:true,done:false});
+  }
+  if(!likedItems.length)throw new Error("No encontré IDs de videos válidos en el CSV.");
+  $("likesStatus").textContent="Se encontraron "+likedItems.length+" videos. Revisa la selección: no se descargará nada hasta que pulses el botón.";
+  $("likesProgressWrap").style.display="none";renderLikedItems();
+ }catch(err){$("likesStatus").textContent=err.message;likedItems=[];renderLikedItems()}
+});
+async function cancelServerJob(jobId){
+ if(!jobId)return;
+ try{await fetch("/api/cancel",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jobId})})}catch{}
+}
+function downloadLike(item){
+ return new Promise(resolve=>{
+  const xhr=new XMLHttpRequest();batchXhr=xhr;
+  batchJobId=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2));
+  xhr.open("POST","/api/download");xhr.responseType="blob";xhr.timeout=360000;
+  xhr.setRequestHeader("Content-Type","application/json");xhr.setRequestHeader("X-Download-Job",batchJobId);
+  xhr.onload=()=>{
+   if(xhr.status>=200&&xhr.status<300){
+    const url=URL.createObjectURL(xhr.response),a=document.createElement("a");
+    a.href=url;a.download="descarga-viral-"+item.id+".mp4";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);item.done=true;resolve(true);
+   }else resolve(false);
+  };
+  xhr.onerror=()=>resolve(false);xhr.ontimeout=()=>resolve(false);xhr.onabort=()=>resolve(false);
+  xhr.send(JSON.stringify({url:item.url,format:"video"}));
+ });
+}
+$("startLikes").addEventListener("click",async()=>{
+ if(batchActive)return;
+ const queue=likedItems.filter(x=>x.selected&&!x.done);if(!queue.length)return;
+ batchActive=true;batchCancelRequested=false;$("likesProgressWrap").style.display="block";
+ $("startLikes").disabled=true;$("cancelLikes").disabled=false;renderLikedItems();
+ let completed=0;
+ for(let i=0;i<queue.length;i++){
+  if(batchCancelRequested)break;
+  const item=queue[i];$("likesProgressLabel").textContent="Descargando "+(i+1)+" de "+queue.length+": "+item.title;
+  $("likesProgressPercent").textContent=Math.round(i/queue.length*100)+"%";
+  $("likesProgressFill").style.width=(i/queue.length*100)+"%";
+  const ok=await downloadLike(item);batchXhr=null;batchJobId=null;
+  if(batchCancelRequested)break;
+  if(ok)completed++;else item.failed=true;
+  renderLikedItems();
+ }
+ batchActive=false;$("cancelLikes").disabled=true;$("startLikes").disabled=false;
+ $("likesProgressFill").style.width=Math.round((completed/queue.length)*100)+"%";
+ $("likesProgressPercent").textContent=Math.round((completed/queue.length)*100)+"%";
+ $("likesProgressLabel").textContent=batchCancelRequested?"Proceso cancelado. "+completed+" descargados.":"Proceso terminado. "+completed+" descargados de "+queue.length+".";
+ $("likesStatus").textContent=batchCancelRequested?"Se detuvo la cola. Puedes volver a seleccionar los pendientes.":"Finalizado. Los videos descargados están en Descargas.";
+ renderLikedItems();
+});
+$("cancelLikes").addEventListener("click",()=>{
+ if(!batchActive)return;
+ batchCancelRequested=true;$("cancelLikes").disabled=true;
+ if(batchXhr)batchXhr.abort();
+ cancelServerJob(batchJobId);
+ $("likesProgressLabel").textContent="Cancelando…";
+});
 </script></body></html>
