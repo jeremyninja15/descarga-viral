@@ -91,9 +91,22 @@ app.post("/api/download", async (req,res) => {
     const file=path.join(dir,names[0]);
     const ext=path.extname(names[0]) || ".mp4";
     const downloadName="descarga-viral"+ext;
-    res.download(file,downloadName,()=>fs.rmSync(dir,{recursive:true,force:true}));
-    res.on("close",()=>fs.rmSync(dir,{recursive:true,force:true}));
+    let cleaned=false;
+    const cleanup=()=>{
+      if(cleaned) return;
+      cleaned=true;
+      fs.rmSync(dir,{recursive:true,force:true});
+    };
+    res.download(file,downloadName,(err)=>{
+      cleanup();
+      if(err) {
+        console.error("Error enviando descarga:",err.message);
+        if(!res.headersSent) res.status(500).json({error:"El archivo se preparó, pero falló el envío. Inténtalo otra vez."});
+      }
+    });
+    res.on("close",cleanup);
   } catch(e) {
+    console.error("Error preparando descarga:",e.message);
     fs.rmSync(dir,{recursive:true,force:true});
     if(!res.headersSent) res.status(422).json({error:"No se pudo descargar este contenido.",detail:e.message.slice(0,350)});
   } finally {
