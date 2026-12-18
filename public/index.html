@@ -29,7 +29,7 @@ button{border:0;border-radius:12px;padding:13px 17px;font:700 15px system-ui;cur
 </div>
 <div class="result" id="result">
 <div class="preview"><img id="thumb" alt=""><div><h2 id="title"></h2><div class="meta" id="meta"></div></div></div>
-<div class="actions"><button class="primary" id="video">Descargar video</button><button class="secondary" id="audio">Descargar audio</button></div>
+<div class="actions"><button type="button" class="primary" id="video">Descargar video</button><button type="button" class="secondary" id="audio">Descargar audio</button></div>
 </div>
 </section>
 <div class="platforms"><span class="chip">Instagram</span><span class="chip">Reels</span><span class="chip">Historias públicas</span><span class="chip">YouTube</span><span class="chip">TikTok</span><span class="chip">Facebook</span><span class="chip">X</span><span class="chip">Reddit</span></div>
@@ -48,59 +48,120 @@ async function requestInfo(){
  }catch(e){message(e.message)}finally{$("check").disabled=false}
 }
 function formatBytes(bytes){if(!Number.isFinite(bytes)||bytes<0)return "—";const units=["B","KB","MB","GB"];let n=bytes,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++}return n.toFixed(i===0?0:1)+" "+units[i]}
+let preparationTimer=null;
+function stopPreparationTimer(){
+  if(preparationTimer!==null){clearInterval(preparationTimer);preparationTimer=null;}
+}
 function showProgress(kind){
-  $("progressWrap").style.display="block";
-  $("progressFill").classList.add("indeterminate");
-  $("progressFill").style.width="35%";
-  $("progressPercent").textContent="Preparando";
-  $("progressLabel").textContent="Conectando con el servidor…";
-  $("progressTrack").setAttribute("aria-valuenow","0");
+  // Primero se actualiza el estado visible: el usuario debe ver el clic inmediatamente.
+  message(kind==="audio"?"Iniciando descarga de audio…":"Iniciando descarga de video…");
+  const wrap=$("progressWrap"),fill=$("progressFill"),percent=$("progressPercent"),label=$("progressLabel"),track=$("progressTrack");
+  if(!wrap||!fill||!percent||!label||!track||!$("video")||!$("audio")) {
+    throw new Error("La interfaz de descarga está incompleta. Recarga la página.");
+  }
+  wrap.style.display="block";
+  fill.classList.add("indeterminate");
+  fill.style.width="35%";
+  percent.textContent="Preparando";
+  label.textContent="Preparando el archivo en el servidor…";
+  track.setAttribute("aria-valuenow","0");
   $("video").disabled=true;$("audio").disabled=true;
-  $(kind).textContent="Preparando…";
+  $("video").textContent=kind==="video"?"Preparando video…":"Espera…";
+  $("audio").textContent=kind==="audio"?"Preparando audio…":"Espera…";
 }
 function hideProgress(){ $("progressWrap").style.display="none"; }
 function resetDownloadButtons(){
   $("video").disabled=false;$("audio").disabled=false;
   $("video").textContent="Descargar video";$("audio").textContent="Descargar audio";
 }
-function download(kind){
- if(!currentUrl)return;
- showProgress(kind);
- message(kind==="audio"?"Preparando audio en el servidor…":"Preparando video en el servidor…");
- const xhr=new XMLHttpRequest();
- xhr.open("POST","/api/download");xhr.responseType="blob";xhr.setRequestHeader("Content-Type","application/json");
- xhr.timeout=360000;
- xhr.onloadstart=()=>{message("Solicitud enviada. El servidor está preparando el archivo…");};
- xhr.onprogress=e=>{
-   if(e.lengthComputable&&e.total>0){
-     const pct=Math.min(99,Math.round(e.loaded/e.total*100));
-     $("progressFill").classList.remove("indeterminate");$("progressFill").style.width=pct+"%";$("progressPercent").textContent=pct+"%";
-     $("progressLabel").textContent=formatBytes(e.loaded)+" / "+formatBytes(e.total);$("progressTrack").setAttribute("aria-valuenow",String(pct));
-   }else{
-     $("progressFill").classList.add("indeterminate");$("progressPercent").textContent="…";
-     $("progressLabel").textContent=formatBytes(e.loaded)+" recibidos";
-   }
-   $(kind).textContent="Descargando…";
-   message(kind==="audio"?"Recibiendo archivo de audio…":"Recibiendo archivo de video…");
- };
- xhr.onload=async()=>{
-   if(xhr.status>=200&&xhr.status<300){
-     $("progressFill").classList.remove("indeterminate");$("progressFill").style.width="100%";$("progressPercent").textContent="100%";
-     $("progressTrack").setAttribute("aria-valuenow","100");$("progressLabel").textContent="Archivo recibido";
-     const disposition=xhr.getResponseHeader("content-disposition")||"";const match=disposition.match(/filename="?([^"]+)"?/i);
-     const objectUrl=URL.createObjectURL(xhr.response);const a=document.createElement("a");a.href=objectUrl;a.download=match?match[1]:"descarga-viral";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
-     message("Descarga completada. Revisa la carpeta Descargas.");
-   }else{
-     let detail="No se pudo descargar el contenido.";
-     try{const raw=await xhr.response.text();const data=JSON.parse(raw);detail=(data.error||detail)+(data.detail?" "+data.detail:"")}catch{}
-     message(detail);hideProgress();
-   }
-   resetDownloadButtons();
- };
- xhr.onerror=()=>{message("Error de conexión durante la descarga.");hideProgress();resetDownloadButtons();};
- xhr.ontimeout=()=>{message("La descarga superó el tiempo límite. Inténtalo otra vez.");hideProgress();resetDownloadButtons();};
- xhr.onabort=()=>{message("Descarga cancelada.");hideProgress();resetDownloadButtons();};
- xhr.send(JSON.stringify({url:currentUrl,format:kind}));
+function failDownload(text){
+  stopPreparationTimer();
+  message(text);
+  hideProgress();
+  resetDownloadButtons();
 }
-$("check").addEventListener("click",requestInfo);$("url").addEventListener("keydown",e=>{if(e.key==="Enter")requestInfo()});$("video").addEventListener("click",()=>download("video"));$("audio").addEventListener("click",()=>download("audio"));
+function download(kind){
+  if(!currentUrl){message("Primero analiza un enlace compatible.");return;}
+  try{
+    showProgress(kind);
+    const xhr=new XMLHttpRequest();
+    xhr.open("POST","/api/download");
+    xhr.responseType="blob";
+    xhr.setRequestHeader("Content-Type","application/json");
+    xhr.timeout=360000;
+    let elapsed=0;
+    preparationTimer=setInterval(()=>{
+      elapsed+=5;
+      if(xhr.readyState<3){
+        const seconds=Math.floor(elapsed);
+        $("progressLabel").textContent="El servidor está preparando el archivo… "+seconds+" s";
+        message("Descarga solicitada. El servidor sigue preparando el archivo. No cierres esta página.");
+      }
+    },5000);
+    xhr.onloadstart=()=>{message("Solicitud recibida. Preparando el archivo en el servidor…");};
+    xhr.onprogress=e=>{
+      stopPreparationTimer();
+      if(e.lengthComputable&&e.total>0){
+        const pct=Math.min(99,Math.round(e.loaded/e.total*100));
+        $("progressFill").classList.remove("indeterminate");
+        $("progressFill").style.width=pct+"%";
+        $("progressPercent").textContent=pct+"%";
+        $("progressLabel").textContent=formatBytes(e.loaded)+" / "+formatBytes(e.total);
+        $("progressTrack").setAttribute("aria-valuenow",String(pct));
+      }else{
+        $("progressFill").classList.add("indeterminate");
+        $("progressPercent").textContent="…";
+        $("progressLabel").textContent=formatBytes(e.loaded)+" recibidos";
+      }
+      $("video").textContent=kind==="video"?"Descargando video…":"Espera…";
+      $("audio").textContent=kind==="audio"?"Descargando audio…":"Espera…";
+      message(kind==="audio"?"Recibiendo el archivo de audio…":"Recibiendo el archivo de video…");
+    };
+    xhr.onload=async()=>{
+      stopPreparationTimer();
+      if(xhr.status>=200&&xhr.status<300){
+        $("progressFill").classList.remove("indeterminate");
+        $("progressFill").style.width="100%";
+        $("progressPercent").textContent="100%";
+        $("progressTrack").setAttribute("aria-valuenow","100");
+        $("progressLabel").textContent="Archivo recibido";
+        const disposition=xhr.getResponseHeader("content-disposition")||"";
+        const match=disposition.match(/filename="?([^"]+)"?/i);
+        const objectUrl=URL.createObjectURL(xhr.response);
+        const a=document.createElement("a");
+        a.href=objectUrl;a.download=match?match[1]:"descarga-viral";
+        document.body.appendChild(a);a.click();a.remove();
+        setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
+        message("Descarga completada. Revisa la carpeta Descargas.");
+        resetDownloadButtons();
+      }else{
+        let detail="No se pudo descargar el contenido.";
+        try{
+          const raw=await xhr.response.text();
+          const data=JSON.parse(raw);
+          detail=(data.error||detail)+(data.detail?" "+data.detail:"");
+        }catch{}
+        failDownload(detail);
+      }
+    };
+    xhr.onerror=()=>failDownload("Error de conexión. La solicitud no pudo completarse.");
+    xhr.ontimeout=()=>failDownload("El servidor tardó demasiado (6 minutos). Inténtalo otra vez.");
+    xhr.onabort=()=>failDownload("Descarga cancelada.");
+    xhr.send(JSON.stringify({url:currentUrl,format:kind}));
+    console.info("Descarga Viral: solicitud de descarga enviada ("+kind+").");
+  }catch(e){
+    console.error("Error al iniciar descarga:",e);
+    failDownload("No se pudo iniciar la descarga: "+(e.message||"error inesperado"));
+  }
+}
+// Delegación de clics: evita depender de que los botones mantengan listeners individuales.
+document.addEventListener("click",event=>{
+  const button=event.target&&event.target.closest?event.target.closest("#video, #audio"):null;
+  if(!button)return;
+  event.preventDefault();
+  if(button.disabled)return;
+  download(button.id);
+},true);
+$("check").addEventListener("click",requestInfo);
+$("url").addEventListener("keydown",e=>{if(e.key==="Enter")requestInfo()});
 </script></body></html>
