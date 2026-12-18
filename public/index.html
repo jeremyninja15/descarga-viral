@@ -22,7 +22,11 @@ button{border:0;border-radius:12px;padding:13px 17px;font:700 15px system-ui;cur
 <label class="label" for="url">Pega el enlace del contenido</label>
 <div class="inputrow"><input id="url" type="url" placeholder="https://www.instagram.com/reel/..." autocomplete="url"><button class="primary" id="check">Buscar video</button></div>
 <p class="hint">Instagram · YouTube · TikTok · Facebook · X · Reddit y más plataformas compatibles.</p>
-<div class="status" id="status" role="status"></div>
+<div class="status" id="status" role="status" aria-live="polite"></div>
+<div class="progress-wrap" id="progressWrap" aria-live="polite">
+  <div class="progress-info"><span id="progressLabel">Preparando descarga…</span><strong id="progressPercent">0%</strong></div>
+  <div class="progress-track" id="progressTrack" role="progressbar" aria-label="Progreso de descarga" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill indeterminate" id="progressFill"></div></div>
+</div>
 <div class="result" id="result">
 <div class="preview"><img id="thumb" alt=""><div><h2 id="title"></h2><div class="meta" id="meta"></div></div></div>
 <div class="actions"><button class="primary" id="video">Descargar video</button><button class="secondary" id="audio">Descargar audio</button></div>
@@ -44,39 +48,59 @@ async function requestInfo(){
  }catch(e){message(e.message)}finally{$("check").disabled=false}
 }
 function formatBytes(bytes){if(!Number.isFinite(bytes)||bytes<0)return "—";const units=["B","KB","MB","GB"];let n=bytes,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++}return n.toFixed(i===0?0:1)+" "+units[i]}
-function showProgress(){ $("progressWrap").style.display="block";$("progressFill").classList.remove("indeterminate");$("progressFill").style.width="0%";$("progressPercent").textContent="0%";$("progressLabel").textContent="Iniciando descarga…";$("progressTrack").setAttribute("aria-valuenow","0");}
+function showProgress(kind){
+  $("progressWrap").style.display="block";
+  $("progressFill").classList.add("indeterminate");
+  $("progressFill").style.width="35%";
+  $("progressPercent").textContent="Preparando";
+  $("progressLabel").textContent="Conectando con el servidor…";
+  $("progressTrack").setAttribute("aria-valuenow","0");
+  $("video").disabled=true;$("audio").disabled=true;
+  $(kind).textContent="Preparando…";
+}
 function hideProgress(){ $("progressWrap").style.display="none"; }
+function resetDownloadButtons(){
+  $("video").disabled=false;$("audio").disabled=false;
+  $("video").textContent="Descargar video";$("audio").textContent="Descargar audio";
+}
 function download(kind){
  if(!currentUrl)return;
- const btn=$(kind);btn.disabled=true;showProgress();
- message(kind==="audio"?"Preparando audio…":"Preparando video…");
+ showProgress(kind);
+ message(kind==="audio"?"Preparando audio en el servidor…":"Preparando video en el servidor…");
  const xhr=new XMLHttpRequest();
  xhr.open("POST","/api/download");xhr.responseType="blob";xhr.setRequestHeader("Content-Type","application/json");
+ xhr.timeout=360000;
+ xhr.onloadstart=()=>{message("Solicitud enviada. El servidor está preparando el archivo…");};
  xhr.onprogress=e=>{
    if(e.lengthComputable&&e.total>0){
      const pct=Math.min(99,Math.round(e.loaded/e.total*100));
      $("progressFill").classList.remove("indeterminate");$("progressFill").style.width=pct+"%";$("progressPercent").textContent=pct+"%";
      $("progressLabel").textContent=formatBytes(e.loaded)+" / "+formatBytes(e.total);$("progressTrack").setAttribute("aria-valuenow",String(pct));
    }else{
-     $("progressFill").classList.add("indeterminate");$("progressPercent").textContent="…";$("progressLabel").textContent=formatBytes(e.loaded)+" descargados";
+     $("progressFill").classList.add("indeterminate");$("progressPercent").textContent="…";
+     $("progressLabel").textContent=formatBytes(e.loaded)+" recibidos";
    }
-   message(kind==="audio"?"Descargando audio…":"Descargando video…");
+   $(kind).textContent="Descargando…";
+   message(kind==="audio"?"Recibiendo archivo de audio…":"Recibiendo archivo de video…");
  };
  xhr.onload=async()=>{
    if(xhr.status>=200&&xhr.status<300){
-     $("progressFill").classList.remove("indeterminate");$("progressFill").style.width="100%";$("progressPercent").textContent="100%";$("progressTrack").setAttribute("aria-valuenow","100");$("progressLabel").textContent="Descarga completada";
+     $("progressFill").classList.remove("indeterminate");$("progressFill").style.width="100%";$("progressPercent").textContent="100%";
+     $("progressTrack").setAttribute("aria-valuenow","100");$("progressLabel").textContent="Archivo recibido";
      const disposition=xhr.getResponseHeader("content-disposition")||"";const match=disposition.match(/filename="?([^"]+)"?/i);
      const objectUrl=URL.createObjectURL(xhr.response);const a=document.createElement("a");a.href=objectUrl;a.download=match?match[1]:"descarga-viral";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
-     message("Descarga completada.");
+     message("Descarga completada. Revisa la carpeta Descargas.");
    }else{
      let detail="No se pudo descargar el contenido.";
      try{const raw=await xhr.response.text();const data=JSON.parse(raw);detail=(data.error||detail)+(data.detail?" "+data.detail:"")}catch{}
      message(detail);hideProgress();
    }
-   btn.disabled=false;
+   resetDownloadButtons();
  };
- xhr.onerror=()=>{message("Error de conexión durante la descarga.");hideProgress();btn.disabled=false};
- xhr.onabort=()=>{message("Descarga cancelada.");hideProgress();btn.disabled=false};
+ xhr.onerror=()=>{message("Error de conexión durante la descarga.");hideProgress();resetDownloadButtons();};
+ xhr.ontimeout=()=>{message("La descarga superó el tiempo límite. Inténtalo otra vez.");hideProgress();resetDownloadButtons();};
+ xhr.onabort=()=>{message("Descarga cancelada.");hideProgress();resetDownloadButtons();};
  xhr.send(JSON.stringify({url:currentUrl,format:kind}));
-}$("check").addEventListener("click",requestInfo);$("url").addEventListener("keydown",e=>{if(e.key==="Enter")requestInfo()});$("video").addEventListener("click",()=>download("video"));$("audio").addEventListener("click",()=>download("audio"));
+}
+$("check").addEventListener("click",requestInfo);$("url").addEventListener("keydown",e=>{if(e.key==="Enter")requestInfo()});$("video").addEventListener("click",()=>download("video"));$("audio").addEventListener("click",()=>download("audio"));
 </script></body></html>
