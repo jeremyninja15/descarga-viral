@@ -16,7 +16,8 @@ const ALLOWED_HOSTS = [
   "clips.twitch.tv","pinterest.com","pin.it","snapchat.com","soundcloud.com",
   "streamable.com","bilibili.com","tumblr.com","linkedin.com"
 ];
-let activeDownloads = 0;\nconst activeJobs = new Map();
+let activeDownloads = 0;
+const activeJobs = new Map();
 const recentRequests = new Map();
 
 app.disable("x-powered-by");
@@ -54,12 +55,13 @@ app.use("/api", rateLimit);
 function runYtDlp(args, timeout=180000, jobId=null) {
   return new Promise((resolve,reject) => {
     const child = spawn(YTDLP,args,{stdio:["ignore","pipe","pipe"]});
-    let stdout="", stderr="", done=false;\n    if(jobId) activeJobs.set(jobId,child);
+    let stdout="", stderr="", done=false;
+    if(jobId) activeJobs.set(jobId,child);
     const timer=setTimeout(()=>{child.kill("SIGKILL"); if(!done){done=true;reject(new Error("La operación tardó demasiado."));}},timeout);
     child.stdout.on("data",d=>{stdout+=d.toString(); if(stdout.length>2_000_000) child.kill("SIGKILL");});
     child.stderr.on("data",d=>{stderr+=d.toString(); if(stderr.length>500_000) stderr=stderr.slice(-500_000);});
     child.on("error",e=>{clearTimeout(timer); if(jobId) activeJobs.delete(jobId); if(!done){done=true;reject(e);}});
-    child.on("close",code=>{clearTimeout(timer); if(done)return; done=true; if(code===0)resolve(stdout.trim()); else reject(new Error(stderr.trim().split("\n").slice(-3).join(" ") || "No se pudo procesar el enlace."));});
+    child.on("close",code=>{clearTimeout(timer); if(jobId && activeJobs.get(jobId)===child) activeJobs.delete(jobId); if(done)return; done=true; if(code===0)resolve(stdout.trim()); else reject(new Error(stderr.trim().split("\n").slice(-3).join(" ") || "No se pudo procesar el enlace."));});
   });
 }
 
@@ -83,11 +85,19 @@ app.post("/api/info", async (req,res) => {
   }
 });
 
-app.post("/api/cancel", (req,res) => {\n  const jobId=String(req.body?.jobId||"");\n  const child=activeJobs.get(jobId);\n  if(child){child.kill("SIGTERM"); return res.json({ok:true,cancelled:true});}\n  return res.json({ok:true,cancelled:false});\n});\n\napp.post("/api/download", async (req,res) => {
+app.post("/api/cancel", (req,res) => {
+  const jobId=String(req.body?.jobId||"");
+  const child=activeJobs.get(jobId);
+  if(child){child.kill("SIGTERM"); return res.json({ok:true,cancelled:true});}
+  return res.json({ok:true,cancelled:false});
+});
+
+app.post("/api/download", async (req,res) => {
   const u=validUrl(req.body?.url);
   if(!u) return res.status(400).json({error:"Enlace no válido o plataforma no admitida."});
   if(activeDownloads>=2) return res.status(429).json({error:"Hay dos descargas en curso. Inténtalo en unos minutos."});
   activeDownloads++;
+  const jobId=String(req.get("X-Download-Job")||"").slice(0,120);
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"descarga-viral-"));
   try {
     const format=String(req.body?.format||"video");
