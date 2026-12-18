@@ -21,7 +21,16 @@ const recentRequests = new Map();
 
 app.disable("x-powered-by");
 app.use(express.json({limit:"20kb"}));
-app.use(express.static(PUBLIC_DIR, {extensions:["html"]}));
+app.use(express.static(PUBLIC_DIR, {
+  extensions:["html"],
+  setHeaders(res,filePath) {
+    if(path.basename(filePath)==="index.html") {
+      res.setHeader("Cache-Control","no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma","no-cache");
+      res.setHeader("Expires","0");
+    }
+  }
+}));
 
 function validUrl(value) {
   let u;
@@ -69,6 +78,7 @@ app.post("/api/info", async (req,res) => {
       formats:(data.formats||[]).filter(f=>f.vcodec!=="none").slice(-12).map(f=>({format_id:f.format_id,ext:f.ext,height:f.height||null,filesize:f.filesize||f.filesize_approx||null,hasAudio:f.acodec!=="none"}))
     });
   } catch(e) {
+    console.error("Error analizando enlace:",e.message);
     res.status(422).json({error:"No se pudo obtener información. El contenido puede ser privado, estar eliminado o requerir acceso que esta versión no tiene.",detail:e.message.slice(0,350)});
   }
 });
@@ -81,6 +91,7 @@ app.post("/api/download", async (req,res) => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"descarga-viral-"));
   try {
     const format=String(req.body?.format||"video");
+    console.info("Solicitud de descarga recibida:",format==="audio"?"audio":"video");
     const args=["--no-warnings","--no-playlist","--no-progress","--restrict-filenames","-o",path.join(dir,"media.%(ext)s")];
     if(format==="audio") args.push("-x","--audio-format","mp3","--audio-quality","0");
     else args.push("-f","bestvideo*+bestaudio/best","--merge-output-format","mp4");
