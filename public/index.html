@@ -22,7 +22,7 @@ button{border:0;border-radius:12px;padding:13px 17px;font:700 15px system-ui;cur
 <section class="panel">
 <label class="label" for="url">Pega el enlace del contenido</label>
 <div class="inputrow"><input id="url" type="url" placeholder="https://www.instagram.com/reel/..." autocomplete="url"><button class="primary" id="check">Buscar video</button></div>
-<p class="hint">Instagram · YouTube · TikTok · Facebook · X · Reddit y más plataformas compatibles.</p>
+<p class="hint">Pega enlaces de YouTube, TikTok, Instagram, Facebook, X, Reddit, Pinterest, SoundCloud, Snapchat y otras plataformas compatibles.</p>
 <div class="status" id="status" role="status" aria-live="polite"></div>
 <div class="progress-wrap" id="progressWrap" aria-live="polite">
   <div class="progress-info"><span id="progressLabel">Preparando descarga…</span><strong id="progressPercent">0%</strong></div>
@@ -49,19 +49,21 @@ button{border:0;border-radius:12px;padding:13px 17px;font:700 15px system-ui;cur
 <div class="progress-track"><div class="progress-fill" id="likesProgressFill"></div></div>
 </div>
 </section>
-<div class="platforms"><span class="chip">Instagram</span><span class="chip">Reels</span><span class="chip">Historias públicas</span><span class="chip">YouTube</span><span class="chip">TikTok</span><span class="chip">Facebook</span><span class="chip">X</span><span class="chip">Reddit</span></div>
-<p class="notice">Solo se procesan enlaces accesibles y compatibles. No se omiten inicios de sesión, privacidad, DRM ni otras protecciones. Respeta los derechos de autor y las condiciones de cada plataforma. Las historias y destacadas pueden requerir acceso autorizado; esta versión inicial no inicia sesión en cuentas de Instagram.</p>
+<div class="platforms"><span class="chip">Instagram</span><span class="chip">YouTube</span><span class="chip">TikTok · audio original</span><span class="chip">Facebook</span><span class="chip">X</span><span class="chip">Reddit</span><span class="chip">Pinterest</span><span class="chip">Snapchat</span><span class="chip">SoundCloud</span><span class="chip">Bilibili</span><span class="chip">Vimeo</span></div>
+<p class="notice">La descarga usa más de un motor y cambia según el tipo de enlace. Ningún sistema garantiza todas las páginas: contenido privado, historias no accesibles, DRM, inicios de sesión y enlaces de sonido independientes pueden seguir sin funcionar. No se omiten controles de acceso. Respeta los derechos de autor y las condiciones de cada plataforma.</p>
 <footer>DESCARGA VIRAL · Proyecto independiente</footer>
 </main>
 <script>
-const $=id=>document.getElementById(id);let currentUrl="";
+const $=id=>document.getElementById(id);let currentUrl="",currentEngine="yt-dlp",currentTicket="";
 function message(text){$("status").textContent=text}
 async function requestInfo(){
  const url=$("url").value.trim();if(!url){message("Pega primero un enlace.");return}
  currentUrl=url;$("check").disabled=true;$("result").style.display="none";message("Analizando el enlace…");
  try{const r=await fetch("/api/info",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url})});const d=await r.json();if(!r.ok)throw new Error(d.error||"No se pudo analizar.");
+ currentEngine=d.engine||"yt-dlp";currentTicket=d.ticket||"";
  $("title").textContent=d.title;$("meta").textContent=[d.creator,d.duration?Math.round(d.duration)+" s":null,d.extractor].filter(Boolean).join(" · ");
- $("thumb").src=d.thumbnail||"";$("thumb").style.display=d.thumbnail?"block":"none";$("result").style.display="block";message("Contenido detectado. Elige qué quieres descargar.");
+ $("thumb").src=d.thumbnail||"";$("thumb").style.display=d.thumbnail?"block":"none";$("result").style.display="block";
+ message(currentEngine==="cobalt"?"Enlace reconocido por el motor alternativo. El acceso final se comprobará al descargar.":"Contenido detectado. Elige qué quieres descargar.");
  }catch(e){message(e.message)}finally{$("check").disabled=false}
 }
 function formatBytes(bytes){if(!Number.isFinite(bytes)||bytes<0)return "—";const units=["B","KB","MB","GB"];let n=bytes,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++}return n.toFixed(i===0?0:1)+" "+units[i]}
@@ -164,7 +166,7 @@ function download(kind){
     xhr.onerror=()=>failDownload("Error de conexión. La solicitud no pudo completarse.");
     xhr.ontimeout=()=>failDownload("El servidor tardó demasiado (6 minutos). Inténtalo otra vez.");
     xhr.onabort=()=>failDownload("Descarga cancelada.");
-    xhr.send(JSON.stringify({url:currentUrl,format:kind}));
+    xhr.send(JSON.stringify({url:currentUrl,format:kind,engine:currentEngine,ticket:currentTicket}));
     console.info("Descarga Viral: solicitud de descarga enviada ("+kind+").");
   }catch(e){
     console.error("Error al iniciar descarga:",e);
