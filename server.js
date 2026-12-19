@@ -77,13 +77,13 @@ function platformName(u) {
   const found = names.find(([domain]) => hostMatches(host,domain));
   return found ? found[1] : "esta plataforma";
 }
-function rememberCobaltPreview(ticket, url, data) {
+function rememberCobaltPreview(ticket, url, data, format="video") {
   const now = Date.now();
   for (const [key,value] of cobaltPreviews) {
     if (now - value.createdAt > 4 * 60 * 1000) cobaltPreviews.delete(key);
   }
   if (cobaltPreviews.size > 100) cobaltPreviews.clear();
-  cobaltPreviews.set(ticket,{url,data,createdAt:now});
+  cobaltPreviews.set(ticket,{url,data,format,createdAt:now});
 }
 async function requestCobalt(url, format="video", signal=null) {
   if (!COBALT_API_URL) throw new Error("El motor alternativo no está configurado.");
@@ -214,14 +214,25 @@ app.post("/api/info", async (req,res) => {
   // TikTok usa Cobalt primero: su extractor ofrece una ruta específica para videos
   // y, al solicitar audio, para el sonido original asociado al video.
   if (isTikTok(u) && COBALT_API_URL) {
-    return res.json({
-      title:"Contenido de TikTok",
-      creator:"TikTok",
-      duration:null,
-      thumbnail:null,
-      extractor:"Cobalt",
-      engine:"cobalt"
-    });
+    try {
+      const soundPage = /\/(music|sound)\//i.test(u.pathname);
+      const format = soundPage ? "audio" : "video";
+      const prepared = await requestCobalt(u.href,format);
+      const ticket=crypto.randomUUID();
+      rememberCobaltPreview(ticket,u.href,prepared,format);
+      return res.json({
+        title:prepared.filename || (soundPage?"Audio de TikTok":"Video de TikTok"),
+        creator:"TikTok",
+        duration:null,
+        thumbnail:null,
+        extractor:"Cobalt",
+        engine:"cobalt",
+        ticket,
+        defaultFormat:format
+      });
+    } catch(cobaltError) {
+      console.warn("Cobalt no pudo verificar TikTok; se probará yt-dlp:",cobaltError.message);
+    }
   }
 
   try {
@@ -241,7 +252,7 @@ app.post("/api/info", async (req,res) => {
       try {
         const prepared=await requestCobalt(u.href,"video");
         const ticket=crypto.randomUUID();
-        rememberCobaltPreview(ticket,u.href,prepared);
+        rememberCobaltPreview(ticket,u.href,prepared,"video");
         return res.json({
           title:prepared.filename || "Contenido compatible con motor alternativo",
           creator:platformName(u),
@@ -289,7 +300,7 @@ app.post("/api/download", async (req,res) => {
 
     if (engine==="cobalt" && isCobaltSupported(u)) {
       const cached=cobaltPreviews.get(ticket);
-      if (cached && cached.url===u.href && Date.now()-cached.createdAt<4*60*1000 && format==="video") {
+      if (cached && cached.url===u.href && cached.format===format && Date.now()-cached.createdAt<4*60*1000) {
         cobaltResult=await downloadWithCobalt(u.href,format,dir,jobId||null,cached.data);
         cobaltPreviews.delete(ticket);
       } else {
