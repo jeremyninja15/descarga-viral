@@ -24,7 +24,9 @@ const COBALT_HOSTS = [
   "bilibili.com","bsky.app","dailymotion.com","instagram.com","facebook.com",
   "loom.com","newgrounds.com","ok.ru","pinterest.com","reddit.com","rutube.ru",
   "snapchat.com","soundcloud.com","streamable.com","tiktok.com","tumblr.com",
-  "twitch.tv","x.com","twitter.com","vimeo.com","vk.com","vk.ru","youtube.com","youtu.be"
+  "twitch.tv","x.com","twitter.com","vimeo.com","vk.com","vk.ru","youtube.com","youtu.be",
+  "instagr.am","fb.watch","fb.com","redd.it","v.redd.it","pin.it","vm.tiktok.com",
+  "clips.twitch.tv","youtube-nocookie.com"
 ];
 let activeDownloads = 0;
 const activeJobs = new Map();
